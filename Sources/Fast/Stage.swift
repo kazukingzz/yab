@@ -1101,8 +1101,11 @@ final class StageView: NSView {
     /// A Chromium page comes with no still: its renderer draws by itself, so
     /// it goes on the stage as it is, ahead of the switch, and on screen now.
     static func earlyChromium(from left: Tab?, to coming: Tab, single: Bool) -> StageView? {
+        // Until SwiftUI updates the stage, show would apply the departing
+        // tab's device metrics to the incoming Chromium page.
         guard single, let left, left.id != coming.id, let leftPage = left.builtPage,
               let stage = leftPage.superview as? StageView, stage.shows == left.id, stage.wanted === leftPage,
+              stage.device == nil,
               let page = coming.builtPage as? ChromiumPage, page.superview == nil,
               !coming.asleep, !coming.isBlank, !coming.gone, !coming.floating, coming.device == nil,
               coming.failure == nil, coming.untrusted == nil, coming.cover == nil else { return nil }

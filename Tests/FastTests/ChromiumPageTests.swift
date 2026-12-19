@@ -6,6 +6,33 @@ import YabCoreClient
 @Suite(.serialized)
 @MainActor
 struct ChromiumPageTests {
+    @Test func switchingFromDeviceModeKeepsEmulationOnItsOwnTab() throws {
+        _ = NSApplication.shared
+        let factory = PageEngineFactory(kinds: [.chromium]) { tab, _ in ChromiumPage(tab: tab) }
+        let left = Tab(shy: true, engine: .chromium, factory: factory)
+        let coming = Tab(shy: true, engine: .chromium, factory: factory)
+        let stage = StageView(frame: CGRect(x: 0, y: 0, width: 920, height: 900))
+        let window = NSWindow(contentRect: stage.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = stage
+        defer { stage.show(nil); window.contentView = nil; left.close(); coming.close() }
+        coming.setAddressOptimistically(URL(string: "https://example.test/")!)
+        let desktop = try #require(coming.page as? ChromiumPage)
+        let phone = try #require(left.page as? ChromiumPage)
+        let device = DeviceMode(name: DeviceMode.responsive, width: 400, height: 800)
+        left.setDevice(device, remember: false)
+        stage.device = device
+        stage.show(phone, of: left.id, tab: left)
+        let original = try #require(phone.emulated)
+
+        _ = StageView.earlyChromium(from: left, to: coming, single: true)
+        stage.device = nil
+        stage.show(desktop, of: coming.id, tab: coming)
+        #expect(desktop.emulated == nil)
+        #expect(desktop.frame == stage.bounds)
+        #expect(phone.emulated == original)
+        #expect(left.device == device)
+    }
+
     @Test func undoReturnsFromNonEditingPagesButKeepsNativeTextEditing() {
         #expect(ChromiumPage.offersCommandToPage("z", typing: false))
         #expect(!ChromiumPage.offersCommandToPage("z", typing: true))
