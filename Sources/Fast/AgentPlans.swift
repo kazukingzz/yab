@@ -5,7 +5,7 @@ import AppKit
 /// is a row here rather than a `cli == "codex" ? … : …` in every view
 /// (docs/cursor.md, "One table of plans").
 struct AgentPlan {
-    /// The CLI's id, as stored: "claude", "codex", "cursor".
+    /// The CLI's id, as stored: "claude", "codex", "cursor", "gemini", "opencode".
     let cli: String
     /// Whose plan it signs in to, in every word people read.
     let name: String
@@ -71,8 +71,15 @@ struct AgentPlan {
         needs: "Gemini runs on your Google AI plan, within its limits.",
         binary: \.gemini, connected: \.gemini, tools: GeminiSupport.toolsProven)
 
+    static let openCode = AgentPlan(
+        cli: "opencode", name: "OpenCode", tool: "OpenCode", mark: "brand.opencode", maker: "OpenCode", skilled: false,
+        install: "curl -fsSL https://opencode.ai/install | bash", signIn: ["auth", "login"],
+        apps: [], tile: ("brand.opencode", .systemTeal), listedAway: false,
+        needs: "OpenCode runs on the model providers you signed in to in OpenCode.",
+        binary: \.opencode, connected: \.opencode, tools: false)
+
     /// In the order every list shows them.
-    static let all = [claude, codex, cursor, gemini]
+    static let all = [claude, codex, cursor, gemini, openCode]
     static let clis = all.map(\.cli)
     /// The plans Settings' Connect and the welcome connect.
     static let connectable = all.filter(\.connects)
@@ -90,6 +97,7 @@ struct AgentPlan {
         case "cursor": CursorRunner.models
         case "codex": AgentModels.codex()
         case "gemini": GeminiAccount.shared.models
+        case "opencode": OpenCodeRunner.models
         default: AgentModels.claude
         }
     }

@@ -73,7 +73,7 @@ extension AgentLaunch {
 
     /// The agents whose readiness is a projection of their launch here:
     /// every one Yab connects (AgentSetupModel.clis).
-    nonisolated static let terminalCLIs = ["claude", "codex", "cursor", "gemini"]
+    nonisolated static let terminalCLIs = ["claude", "codex", "cursor", "gemini", "opencode"]
 
     /// How a task on `cli` starts in `found`: its copy, the first account
     /// with room in your order (PlanAccounts.pick), and that account's
@@ -98,7 +98,7 @@ extension AgentLaunch {
     /// The account a task starts on; Gemini has none of Yab's (its sign-in
     /// is the CLI's own, in Yab's profile for it, GeminiAccount).
     private static func account(_ cli: String, plans: PlanAccounts, skipping: Set<String>) -> PlanAccount? {
-        cli == "gemini" ? nil : plans.pick(cli, skipping: skipping)
+        cli == "gemini" || cli == "opencode" ? nil : plans.pick(cli, skipping: skipping)
     }
 
     /// The copy of `cli` a task runs: the newest Shell.find saw (AgentCopies).

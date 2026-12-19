@@ -153,7 +153,7 @@ final class PlanAccounts: ObservableObject {
         lost = Set(settings.stringArray(forKey: "plans.lost") ?? [])
         if let data = settings.data(forKey: "plans.heard"),
            let saved = try? JSONDecoder().decode([String: HeardPlan].self, from: data) { heardPlans = saved }
-        for cli in AgentSetupModel.clis where cli != "gemini" && usual[cli] == nil { usual[cli] = PlanAccount(id: cli, cli: cli) }
+        for cli in AgentSetupModel.clis where cli != "gemini" && cli != "opencode" && usual[cli] == nil { usual[cli] = PlanAccount(id: cli, cli: cli) }
     }
 
     private func save() {
@@ -767,7 +767,7 @@ final class PlanAccounts: ObservableObject {
               keychain: @escaping @Sendable (String) -> Bool = PlanAccounts.inKeychain) async {
         looking += 1
         let mine = looking
-        for cli in AgentSetupModel.clis where cli != "gemini" {
+        for cli in AgentSetupModel.clis where cli != "gemini" && cli != "opencode" {
             guard AgentSetupModel.binary(cli, in: found) != nil else { continue }
             for account in all(cli) {
                 let revision = identityChanges[account.id, default: 0]

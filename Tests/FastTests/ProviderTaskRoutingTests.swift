@@ -241,7 +241,7 @@ struct ProviderTaskRoutingTests {
         #expect(GeminiSupport.launchRefusal("gemini", textOnly: false, remote: true) == nil)
     }
 
-    /// The iPhone's chats and tasks name all four plans.
+    /// The iPhone's chats and tasks name every plan.
     @Test func theIPhoneKnowsEveryPlan() {
         #expect(Set(ChatAgent.allCases.map(\.rawValue)) == Set(AgentPlan.clis))
         #expect(SyncMacModel.plan("gemini") == "Gemini" && SyncMacModel.plan("cursor") == "Cursor")
