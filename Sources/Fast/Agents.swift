@@ -24,7 +24,7 @@ import SyncKit
 /// from outside, or a chat brought from Aside. The raw values are what
 /// Session.cli holds. (AgentCLI is the `yab agent` command line.)
 enum AgentKind: String, Sendable {
-    case claude, codex, cursor, gemini, external, aside
+    case claude, codex, cursor, gemini, opencode, external, aside
 }
 
 @MainActor
@@ -292,6 +292,8 @@ final class Agents: ObservableObject {
         /// Work of yab's own, tidying memory: nothing of it shows, and it
         /// isn't asked what to remember.
         var providerPermit: ProviderLaunchPermit?
+        /// The models an OpenCode message with none chosen has been sent to, in order.
+        var openCodeTried: [String] = []
         var backgroundPermit: BackgroundPermit?
         var turnPermit = AgentTurnPermit()
         var admission: AgentAdmission {
@@ -1177,7 +1179,7 @@ final class Agents: ObservableObject {
         // resumed task keeps a grant already given to that same session.
         let mac = Agents.macAccess(access, previous: session === earlier && earlier?.full == true, mode: mode)
         // Text only, a selection's words: no hands, whatever was allowed.
-        let textOnly = access == "text" || (cli == "gemini" && !GeminiSupport.toolsProven)
+        let textOnly = access == "text" || (cli == "gemini" && !GeminiSupport.toolsProven) || cli == "opencode"
         // Gemini works through Yab's tools only: never the Mac's files and terminal.
         session.full = mac.full && !textOnly && cli != "gemini"
         session.textOnly = textOnly
@@ -1212,7 +1214,7 @@ final class Agents: ObservableObject {
             finish(session, .failed)
             return session
         }
-        if cli == "gemini" { session.movable = false }
+        if cli == "gemini" || cli == "opencode" { session.movable = false }
         // Only Gemini, without its tools, to take a task nobody watches: it
         // would answer blind.
         if cli == "gemini", session.textOnly, access != "text", standIn != nil, quiet || sealed || background || parent != nil {
@@ -1390,8 +1392,19 @@ final class Agents: ObservableObject {
         // starts, Gemini among them.
         let required = requiredCodexStore(session)
         if required != nil { session.movable = false }
-        if session.movable, session.cli != "cursor", session.agent != .gemini { await choose(session, shell) }
+        if session.movable, session.cli != "cursor", session.agent != .gemini, session.agent != .opencode { await choose(session, shell) }
         guard session.state == .starting, dispatchAllowed(session) else { return }
+        if session.agent == .opencode {
+            guard let launch = AgentLaunch.resolve(session.cli, in: shell) else {
+                session.result = "\(session.planName) isn't set up on this Mac. Connect it in Settings › AI."
+                finish(session, .failed)
+                return
+            }
+            session.binary = launch.binary
+            session.env = launch.env
+            start(session, message: session.prompt)
+            return
+        }
         if session.agent == .gemini {
             if let refusal = geminiRefusal(session) {
                 session.result = refusal
@@ -1700,6 +1713,118 @@ final class Agents: ObservableObject {
             finish(session, .failed)
             return
         }
+        if !session.queue.isEmpty {
+            let next = session.queue.removeFirst()
+            note(session, "Next: \(next)")
+            start(session, message: next)
+            return
+        }
+        finish(session, .done)
+    }
+
+    // MARK: - OpenCode
+
+    /// OpenCode's turns in flight, by session: one `opencode run` a turn.
+    private var openCodeRuns: [String: OpenCodeRun] = [:]
+
+    /// A turn on OpenCode: the message told once, with no tools, and read
+    /// back until its answer. The conversation carries on by its session id.
+    private func openCode(_ session: Session, message: String) {
+        guard dispatchAllowed(session) else { return }
+        session.archiveError = nil
+        session.turnFinished = false
+        session.retiringProcess = nil
+        session.partial = Data()
+        session.lastSent = message
+        session.openCodeTried = []
+        if !session.remembering { asked(session, message) }
+        startOpenCodeTurn(session)
+    }
+
+    /// One `opencode run` of the message last sent. With no model chosen it
+    /// names the next candidate not tried yet (OpenCodeRunner.candidates).
+    private func startOpenCodeTurn(_ session: Session) {
+        guard dispatchAllowed(session) else { return }
+        openCodeRuns[session.id]?.stop()
+        session.providerRun = UUID()
+        session.broke = false
+        session.result = ""
+        let message = session.lastSent
+        let run = session.providerRun
+        let turn = OpenCodeRun { [weak self, weak session] event in
+            guard let self, let session, session.providerRun == run else { return }
+            self.openCode(event, session)
+        }
+        turn.exited = { [weak self, weak session] _ in
+            guard let self, let session, session.providerRun == run else { return }
+            self.openCodeEnded(session)
+        }
+        let folder = Store.file("agent/opencode/" + session.id)
+        var arguments = ["run", "--standalone", "--format", "json"]
+        if let model = OpenCodeRunner.candidates(session.model).first(where: { !session.openCodeTried.contains($0) }) {
+            session.openCodeTried.append(model)
+            arguments += ["--model", model]
+        }
+        if let thread = session.thread { arguments += ["--session", thread] }
+        let brief = Agents.instructions(textOnly: true, full: false, remembering: false)
+        arguments += ["--", session.thread == nil ? brief + "\n\n" + message : message]
+        var environment = session.env
+        environment["OPENCODE_CONFIG_CONTENT"] = OpenCodeRunner.noTools
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try turn.start(binary: session.binary, arguments: arguments, environment: environment,
+                           directory: folder, permit: session.providerPermit)
+            ConsentAudit.record("provider.launch")
+            openCodeRuns[session.id] = turn
+            session.process = turn.child
+            delivered(session)
+        } catch {
+            openCodeRuns[session.id] = nil
+            turn.stop()
+            session.process = nil
+            session.result = error.localizedDescription
+            finish(session, .failed)
+            return
+        }
+        if !session.remembering {
+            session.state = .running
+            note(session, "\(session.name) is working")
+        }
+    }
+
+    private func openCode(_ event: OpenCodeRun.Event, _ session: Session) {
+        guard session.state.live else { return }
+        switch event {
+        case .session(let id):
+            session.thread = id
+        case .text(let text):
+            session.result += text
+        case .failed(let why):
+            session.result = why
+            session.broke = true
+        }
+        objectWillChange.send()
+    }
+
+    /// The turn's process is gone: done with its answer, the next queued
+    /// message, or failed with why. Never handed to another plan.
+    private func openCodeEnded(_ session: Session) {
+        openCodeRuns[session.id] = nil
+        session.process = nil
+        guard session.state.live else { return }
+        let chosen = (session.model ?? "").isEmpty
+        if session.broke || session.result.isEmpty {
+            if chosen, OpenCodeRunner.candidates(nil).contains(where: { !session.openCodeTried.contains($0) }) {
+                startOpenCodeTurn(session)
+                return
+            }
+            session.broke = false
+            if session.result.isEmpty { session.result = "OpenCode stopped without an answer." }
+            finish(session, .failed)
+            return
+        }
+        if chosen, let answered = session.openCodeTried.last { OpenCodeRunner.remember(answered) }
+        session.items.put(ChatItem(id: UUID().uuidString, kind: .message, text: session.result, state: .done), at: Date())
         if !session.queue.isEmpty {
             let next = session.queue.removeFirst()
             note(session, "Next: \(next)")
@@ -2107,6 +2232,7 @@ final class Agents: ObservableObject {
         // Only said here; it is owed until delivered() (#964).
         let message = Agents.said(message, afterStop: session.afterStop)
         if session.agent == .gemini { return gemini(session, message: message) }
+        if session.agent == .opencode { return openCode(session, message: message) }
         let process = Process()
         session.archiveError = nil
         session.turnFinished = false
@@ -3297,6 +3423,7 @@ final class Agents: ObservableObject {
         if let process = session.process { Shell.end(process, grace: 3) }
         // Gemini's turn and what it was about to say go with it.
         geminiRunners.removeValue(forKey: id)?.stop()
+        openCodeRuns.removeValue(forKey: id)?.stop()
         if let login = logins[id] { end(login, .canceled) }
         for tab in windowTabs where tab.permit?.session == session.id {
             tab.permit = nil
@@ -4885,6 +5012,8 @@ enum Shell {
         var cursor: String?
         /// Google's Antigravity CLI (agy), for Gemini.
         var gemini: String?
+        /// OpenCode, for OpenCode chats.
+        var opencode: String? = nil
         var env: [String: String]
         /// The login shell ran out of time: what it says may be missing.
         var late = false
@@ -4990,6 +5119,7 @@ enum Shell {
                         + AgentCopies.places("cursor-agent", home: own["HOME"] ?? NSHomeDirectory()))
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         found.gemini = AgentCopies.newest(copies("agy"))?.path
+        found.opencode = AgentCopies.newest(copies("opencode"))?.path
         // A test run can be given stand-ins that speak the same streams.
         if Store.testing {
             let given = ProcessInfo.processInfo.environment
@@ -4999,6 +5129,7 @@ enum Shell {
             if let codex = given["YAB_AGENT_CODEX"] { found.codex = there(codex) }
             if let cursor = given["YAB_AGENT_CURSOR"] { found.cursor = there(cursor) }
             if let gemini = given["YAB_AGENT_GEMINI"] { found.gemini = there(gemini) }
+            if let opencode = given["YAB_AGENT_OPENCODE"] { found.opencode = there(opencode) }
         }
         return found
     }

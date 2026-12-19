@@ -94,6 +94,7 @@ enum AgentSetup {
         var cursor = false
         /// GeminiAccount owns Google sign-in separately from skill installation.
         var gemini = false
+        var opencode = false
         /// The skills on disk say other than this build's: older, or worded
         /// before a change that kept the version, as the name's capital.
         var stale = false
@@ -102,6 +103,7 @@ enum AgentSetup {
     static func status() -> Status {
         var status = Status()
         status.cursor = CursorRunner.connected
+        status.opencode = OpenCodeRunner.connected
         status.command = (try? String(contentsOf: shim, encoding: .utf8))?.contains("\"\(executable)\"") == true
         let claudeServer = (readJSON(claudeConfig)?["mcpServers"] as? [String: Any])?[server] as? [String: Any]
         status.claude = FileManager.default.fileExists(atPath: claudeSkill.path) && claudeServer?["command"] as? String == executable
@@ -573,6 +575,14 @@ enum AgentSetup {
                 else { troubles.append(ProviderConsent.refusal) }
             } }
         }
+        if wanted("opencode"), found.opencode != nil || only != nil {
+            if let binary = found.opencode {
+                if permits == nil || permits?["opencode"]?.valid == true {
+                    Store.settings.set(true, forKey: OpenCodeRunner.connectionKey)
+                    if let permit = permits?["opencode"] { await OpenCodeRunner.refresh(binary: binary, env: found.env, permit: permit) }
+                } else { troubles.append(ProviderConsent.refusal) }
+            } else { troubles.append("OpenCode isn't installed.") }
+        }
         return troubles
     }
 
@@ -586,6 +596,12 @@ enum AgentSetup {
         }
         if wanted("codex") { commit("codex") { removeCodex() } }
         if wanted("cursor") { commit("cursor") { Store.settings.removeObject(forKey: CursorRunner.connectionKey) } }
+        if wanted("opencode") {
+            commit("opencode") {
+                Store.settings.removeObject(forKey: OpenCodeRunner.connectionKey)
+                Store.settings.removeObject(forKey: OpenCodeRunner.modelsKey)
+            }
+        }
         if wanted("command") {
             ProviderLaunchPermit.atomic {
                 guard disconnects == nil || (disconnects?.isEmpty == false && disconnects?.values.allSatisfy({ $0.valid }) == true) else { return }

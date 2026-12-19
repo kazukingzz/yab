@@ -125,6 +125,7 @@ enum AgentModels {
         // checked the CLI); Cursor once connected: their models are their
         // account's.
         if cli == "gemini" { return GeminiAccount.shared.available }
+        if cli == "opencode" { return OpenCodeRunner.connected && (Shell.cached.map { $0.opencode != nil } ?? true) }
         // Before the login shell has been asked (just after launch), a
         // connected Cursor counts as here, as the others do: else the first
         // task after a restart fell to Claude (evals/agent-providers).
